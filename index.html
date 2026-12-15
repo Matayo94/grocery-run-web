@@ -347,6 +347,9 @@
 
   /* ---------- home-screen web app: the list lives on the phone ---------- */
   .addbox, .sheet { display: none; }
+  /* iOS sometimes lays a home-screen app out one status bar short of the screen; --vh is the real height */
+  html.web, html.web body { height: var(--vh, 100%); }
+  body.web .ocean, body.web .browse, body.web .sheet.open { bottom: auto; height: var(--vh, 100%); }
   body.web #listBtn, body.web #refresh { display: none; }
   body.web .addbox { display: flex; gap: 8px; width: 100%; max-width: 640px; margin: 0 0 10px; padding: 0 2px; }
   .addbox input { flex: 1; min-width: 0; height: 42px; border: 0; border-radius: 999px; padding: 0 16px; font: inherit; font-size: 16px; color: var(--ink);
@@ -552,7 +555,7 @@ const HAS_NATIVE = !!((window.webkit && webkit.messageHandlers && webkit.message
 // and stores open in Safari's in-app sheet. (?platform=web previews it.)
 const WEB = !HAS_NATIVE && !WIN && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches
   || /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || /[?&]platform=web\b/.test(location.search));
-if (WEB) document.body.classList.add('web');
+if (WEB) { document.body.classList.add('web'); document.documentElement.classList.add('web'); }
 const IOS = !WIN && (window.__platform === 'ios' || /[?&]platform=ios\b/.test(location.search) || WEB);
 if (IOS) document.body.classList.add('ios');
 function safeArea() { // notch / Dynamic Island / home indicator insets, in CSS pixels
@@ -1257,6 +1260,22 @@ if (WIN) {
   native({ action: 'ready' });
 } else load();
 if (WEB) {
+  // Full screen on every launch: iOS can report a viewport one status bar short (blank strip at
+  // the bottom) or leave the page scrolled after the keyboard closes (buttons under the clock).
+  const fitScreen = () => {
+    const portrait = innerHeight > innerWidth;
+    const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+    const h = standalone && Math.abs(full - innerHeight) < 120 ? Math.max(innerHeight, full) : innerHeight;
+    document.documentElement.style.setProperty('--vh', h + 'px');
+    if (scrollX || scrollY) scrollTo(0, 0);
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+  };
+  const refit = () => { fitScreen(); setTimeout(fitScreen, 120); setTimeout(fitScreen, 500); };
+  refit();
+  ['resize', 'orientationchange', 'pageshow', 'focusout', 'scroll'].forEach(ev => addEventListener(ev, refit, { passive: true }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refit(); });
+  if (window.visualViewport) visualViewport.addEventListener('resize', refit);
   $('addbox').addEventListener('submit', e => {
     e.preventDefault();
     const v = $('addq').value.trim();
