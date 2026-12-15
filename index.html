@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Grocery Run</title>
+<!-- home-screen web app (iPhone: Safari → Share → Add to Home Screen) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Grocery Run">
+<meta name="theme-color" content="#2fa9c9">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  :root {
+    --ink: #16181d;
+    --muted: #8a8f9c;
+    --line: rgba(20, 24, 33, 0.07);
+    --accent: #2f6bff;
+    --ease: cubic-bezier(.22, .9, .24, 1);
+    --spring: cubic-bezier(.34, 1.4, .5, 1);
+    --row: 84px;
+    /* iPhone: the page runs bezel to bezel; these keep controls clear of the notch and home indicator */
+    --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px);
+    --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: #fff; color: var(--ink);
+    font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; -webkit-user-select: none;
+  }
+
+  /* ---------- aerial ocean backdrop (live WebGL, see oceanShader below) ---------- */
+  .ocean { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+    background: linear-gradient(160deg, #7fd6dc 0%, #2fa9c9 45%, #137fb3 100%); }
+  .ocean canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* light veil keeps the interface easy to read while the water shows through */
+  .ocean .veil { position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,.30) 0%, rgba(255,255,255,.14) 40%, rgba(255,255,255,.06) 100%); }
+
+  .app { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; align-items: center; padding: 34px 36px 22px; }
+
+  /* ---------- header ---------- */
+  header { width: 100%; max-width: none; display: flex; align-items: center; justify-content: flex-end; animation: rise .8s var(--ease) both; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.02em; font-size: 19px; }
+  .brand .dot { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 15px;
+    background: linear-gradient(140deg, #fff, #eef3ff); box-shadow: 0 4px 14px rgba(47,107,255,.18), inset 0 0 0 1px rgba(47,107,255,.12); }
+  .chip-btn { border: 0; background: rgba(255,255,255,.8); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 0 0 1px var(--line); transition: transform .3s var(--spring), box-shadow .3s; display: inline-flex; gap: 6px; align-items: center; }
+  .chip-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.07), 0 0 0 1px var(--line); }
+  .chip-btn:active { transform: scale(.96); }
+  .chip-btn svg { width: 14px; height: 14px; }
+  .spin svg { animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .header-actions { display: flex; gap: 8px; position: relative; }
+  .list-menu { position: absolute; right: 0; top: 42px; min-width: 220px; max-height: 300px; overflow: auto; z-index: 20;
+    background: rgba(255,255,255,.96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 16px; padding: 6px;
+    box-shadow: 0 20px 50px rgba(20,30,60,.16), 0 0 0 1px var(--line);
+    opacity: 0; transform: translateY(-6px) scale(.97); transform-origin: top right; pointer-events: none; transition: .28s var(--ease); }
+  .list-menu.open { opacity: 1; transform: none; pointer-events: auto; }
+  .list-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 14px;
+    padding: 9px 12px; border-radius: 10px; cursor: pointer; color: var(--ink); }
+  .list-menu button:hover { background: #f3f6ff; }
+  .list-menu button.on { color: var(--accent); font-weight: 600; }
+
+  /* ---------- store carousel ---------- */
+  .stage { position: relative; width: 100%; max-width: 1200px; flex: 1 1 300px; min-height: 300px; perspective: 1100px; margin-top: 4px; animation: rise 1s .1s var(--ease) both; }
+  .ring { position: absolute; left: 50%; top: 46%; transform-style: preserve-3d; }
+  .bubble { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d;
+    transition: transform 1s var(--ease); cursor: pointer; }
+  .bubble .float { position: absolute; width: 190px; height: 190px; left: -95px; top: -95px; animation: bob 5.5s ease-in-out infinite; }
+  .bubble:nth-child(2) .float { animation-delay: -1.8s; }
+  .bubble:nth-child(3) .float { animation-delay: -3.6s; }
+  @keyframes bob { 0%,100% { transform: translateY(-7px); } 50% { transform: translateY(7px); } }
+  .orb { width: 100%; height: 100%; border-radius: 50%; position: relative; display: grid; place-items: center;
+    background: radial-gradient(circle at 32% 26%, #fff 0 34%, #f7f9fd 62%, #eef2f9 100%);
+    box-shadow: 0 30px 60px -18px rgba(30,45,90,.28), 0 10px 24px -12px rgba(30,45,90,.18), inset 0 -8px 22px rgba(120,140,190,.12), inset 0 0 0 1px rgba(255,255,255,.9);
+    transition: filter .9s var(--ease), opacity .9s var(--ease), transform .9s var(--spring), box-shadow .6s; }
+  .orb::before { /* iridescent rim */
+    content: ""; position: absolute; inset: -2px; border-radius: 50%; padding: 2px;
+    background: conic-gradient(from 0deg, #cfe0ff, #ffe1ef, #fff2cf, #d7f7e7, #cfe0ff);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+    opacity: .0; transition: opacity .8s; animation: rim 8s linear infinite; }
+  @keyframes rim { to { filter: hue-rotate(360deg); } }
+  .orb::after { /* glossy highlight */
+    content: ""; position: absolute; left: 18%; top: 9%; width: 46%; height: 24%; border-radius: 50%;
+    background: linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,0)); filter: blur(1px); pointer-events: none; }
+  .orb img { max-width: 64%; max-height: 46%; object-fit: contain; position: relative; z-index: 1; transition: transform .6s var(--spring); }
+  .orb .mono { font-weight: 800; font-size: 34px; letter-spacing: -.03em; color: var(--c, #333); display: none; }
+  .orb.noimg .mono { display: block; } .orb.noimg img { display: none; }
+  .bubble.front .orb::before { opacity: 1; }
+  .bubble.front .orb { box-shadow: 0 40px 70px -20px rgba(30,45,90,.32), 0 14px 30px -14px rgba(30,45,90,.2), inset 0 -8px 22px rgba(120,140,190,.12), inset 0 0 0 1px rgba(255,255,255,.9); }
+  .bubble.front:hover .orb img { transform: scale(1.06); }
+  .bubble.back .orb { filter: blur(2.6px) saturate(.7); opacity: .72; transform: scale(.9); }
+  .bubble.back:hover .orb { filter: blur(1px) saturate(.9); opacity: .9; }
+  body.all .bubble.back .orb, body.all .bubble.back:hover .orb { filter: none; opacity: 1; transform: none; }
+  body.all .bubble:hover .orb img { transform: scale(1.06); }
+  body.all .caption div { opacity: 0; transform: translateY(8px); }
+  .caption .all-cap { opacity: 0; transform: translateY(8px); }
+  body.all .caption .all-cap { opacity: 1; transform: none; }
+  body.all .bubble .orb::before { opacity: 1; }
+  .shadow { position: absolute; left: -70px; top: 120px; width: 140px; height: 22px; border-radius: 50%;
+    background: radial-gradient(ellipse, rgba(30,45,90,.16), transparent 70%); animation: shadowbob 5.5s ease-in-out infinite; }
+  .bubble:nth-child(2) .shadow { animation-delay: -1.8s; } .bubble:nth-child(3) .shadow { animation-delay: -3.6s; }
+  @keyframes shadowbob { 0%,100% { transform: scale(1.06); opacity: .9 } 50% { transform: scale(.88); opacity: .6 } }
+
+  .nav { position: absolute; top: 46%; transform: translateY(-50%); width: 38px; height: 38px; border-radius: 50%; border: 0; cursor: pointer; z-index: 5;
+    background: rgba(255,255,255,.85); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--ink);
+    box-shadow: 0 4px 14px rgba(0,0,0,.06), 0 0 0 1px var(--line); display: grid; place-items: center; transition: transform .35s var(--spring), box-shadow .3s; }
+  .nav:hover { transform: translateY(-50%) scale(1.08); box-shadow: 0 8px 20px rgba(0,0,0,.09), 0 0 0 1px var(--line); }
+  .nav:active { transform: translateY(-50%) scale(.94); }
+  .nav.l { left: 0; } .nav.r { right: 0; }
+  .nav svg { width: 16px; height: 16px; }
+
+  .caption { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; height: 46px; }
+  .caption div { position: absolute; inset: 0; transition: opacity .55s var(--ease), transform .7s var(--ease); }
+  .caption div.out { opacity: 0; transform: translateY(8px); }
+  .caption b { display: block; font-size: 20px; letter-spacing: -.02em; }
+  .caption span { color: var(--muted); font-size: 13px; }
+
+  /* ---------- scope toggle ---------- */
+  .scope { position: relative; display: inline-flex; padding: 4px; border-radius: 999px; margin: 4px 0 18px;
+    background: rgba(244,246,250,.9); box-shadow: inset 0 0 0 1px var(--line); animation: rise 1s .2s var(--ease) both; }
+  .scope button { position: relative; z-index: 1; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600;
+    padding: 8px 18px; border-radius: 999px; color: var(--muted); cursor: pointer; transition: color .35s; white-space: nowrap; }
+  .scope button.on { color: var(--ink); }
+  button:focus { outline: none; }
+  .scope .pill { position: absolute; top: 4px; bottom: 4px; border-radius: 999px; background: #fff;
+    box-shadow: 0 4px 14px rgba(20,30,60,.1), 0 0 0 1px rgba(20,30,60,.04); transition: left .5s var(--spring), width .5s var(--spring); }
+
+  /* ---------- grocery list ---------- */
+  .list-head { width: 100%; max-width: 640px; display: flex; justify-content: space-between; align-items: baseline; padding: 0 6px 10px; animation: rise 1s .3s var(--ease) both; }
+  .list-head h2 { margin: 0; font-size: 15px; letter-spacing: -.01em; }
+  .list-head small { color: var(--muted); font-size: 12px; }
+  .viewport { position: relative; width: 100%; max-width: 640px; height: calc(var(--row) * 3.62); overflow-y: auto; overflow-x: hidden;
+    scroll-snap-type: y mandatory; scroll-behavior: smooth; padding: 0 6px; animation: rise 1s .35s var(--ease) both; }
+  .viewport::-webkit-scrollbar { width: 0; }
+  .row { height: var(--row); padding-bottom: 10px; scroll-snap-align: start; will-change: opacity, filter, transform; }
+  .card { height: 100%; display: flex; align-items: center; gap: 14px; padding: 0 12px 0 14px; border-radius: 20px; cursor: pointer;
+    background: rgba(255,255,255,.92); box-shadow: 0 1px 2px rgba(20,30,60,.04), 0 8px 22px -12px rgba(20,30,60,.14), 0 0 0 1px var(--line);
+    transition: transform .4s var(--spring), box-shadow .4s; position: relative; overflow: hidden; }
+  .card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(20,30,60,.04), 0 16px 30px -14px rgba(20,30,60,.22), 0 0 0 1px var(--line); }
+  .card:active { transform: scale(.985); }
+  .emoji { width: 46px; height: 46px; flex: none; border-radius: 15px; display: grid; place-items: center; font-size: 24px;
+    background: linear-gradient(145deg, #f6f8fc, #edf1f8); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8); }
+  .text { flex: 1; min-width: 0; }
+  .title { font-size: 16px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+  .term { margin-top: 3px; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted);
+    padding: 2px 8px 2px 6px; border-radius: 8px; transition: background .25s, color .25s; max-width: 100%; }
+  .term:hover { background: #f2f5fb; color: var(--ink); }
+  .term svg { width: 11px; height: 11px; flex: none; }
+  .term em { font-style: normal; color: var(--ink); font-weight: 500; outline: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .term em[contenteditable="true"] { background: #fff; box-shadow: 0 0 0 2px rgba(47,107,255,.35); border-radius: 4px; padding: 0 3px; user-select: text; -webkit-user-select: text; text-overflow: clip; }
+  .go { flex: none; display: flex; align-items: center; gap: 0; height: 40px; padding: 0 6px; border-radius: 999px;
+    background: #16181d; color: #fff; font-size: 13px; font-weight: 600; border: 0; cursor: pointer;
+    box-shadow: 0 8px 18px -8px rgba(22,24,29,.6); transition: padding .45s var(--spring), transform .3s var(--spring), background .3s; }
+  .go .minis { display: flex; }
+  .go .minis img, .go .minis i { width: 28px; height: 28px; border-radius: 50%; background: #fff; object-fit: contain; padding: 4px; margin-left: -9px;
+    box-shadow: 0 0 0 2px #16181d; transition: margin .45s var(--spring); display: grid; place-items: center; font-style: normal; color: #16181d; font-size: 11px; font-weight: 800; }
+  .go .minis > :first-child { margin-left: 0; }
+  .go .label { max-width: 0; overflow: hidden; white-space: nowrap; transition: max-width .45s var(--spring), margin .45s var(--spring); }
+  .card:hover .go { padding: 0 14px 0 6px; }
+  .card:hover .go .label { max-width: 90px; margin-left: 8px; }
+  .card:hover .go .minis > * { margin-left: -4px; } .card:hover .go .minis > :first-child { margin-left: 0; }
+  .ripple { position: absolute; border-radius: 50%; background: rgba(47,107,255,.14); transform: scale(0); animation: ripple .7s var(--ease) forwards; pointer-events: none; }
+  @keyframes ripple { to { transform: scale(1); opacity: 0; } }
+  .row.enter .card { animation: rowin .7s var(--spring) both; }
+  @keyframes rowin { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+  .spacer { height: calc(var(--row) * .62); }
+
+  .empty { text-align: center; color: #4a6070; padding: 26px 28px; margin: 24px auto 0; max-width: 440px; border-radius: 22px;
+    background: rgba(255,255,255,.72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 10px 30px -14px rgba(10,40,70,.35); animation: rise .6s var(--ease) both; }
+  .empty b { display: block; color: var(--ink); font-size: 17px; margin-bottom: 6px; }
+  .empty .big { font-size: 42px; display: block; margin-bottom: 12px; animation: bob 4s ease-in-out infinite; }
+
+  /* ---------- background music button ---------- */
+  .musicbtn { position: fixed; left: 18px; bottom: 18px; z-index: 30; width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
+    display: grid; place-items: center; color: var(--ink); background: rgba(255,255,255,.8); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 6px 18px rgba(20,30,60,.12), 0 0 0 1px var(--line); transition: transform .3s var(--spring), opacity .4s; }
+  .musicbtn:hover { transform: scale(1.08); }
+  .musicbtn:active { transform: scale(.94); }
+  .musicbtn .bars { display: flex; align-items: flex-end; gap: 2.5px; height: 14px; }
+  .musicbtn .bars i { width: 3px; height: 4px; border-radius: 2px; background: currentColor; transition: height .3s; }
+  .musicbtn.playing .bars i { animation: eq 1.1s ease-in-out infinite; }
+  .musicbtn.playing .bars i:nth-child(2) { animation-delay: -.35s; }
+  .musicbtn.playing .bars i:nth-child(3) { animation-delay: -.7s; }
+  .musicbtn.playing .bars i:nth-child(4) { animation-delay: -.2s; }
+  @keyframes eq { 0%, 100% { height: 4px; } 50% { height: 14px; } }
+  .musicbtn:not(.playing) { opacity: .7; }
+  .musicbtn:not(.playing)::after { content: ''; position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(-45deg); border-radius: 2px; }
+  body.browsing .musicbtn { opacity: 0; pointer-events: none; }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 30px); opacity: 0; z-index: 30;
+    background: #16181d; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    box-shadow: 0 16px 40px -12px rgba(0,0,0,.4); transition: .5s var(--spring); pointer-events: none; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .hint { color: var(--muted); font-size: 11.5px; margin-top: 12px; animation: rise 1s .5s var(--ease) both; }
+  kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 5px; background: #f3f5f9; box-shadow: inset 0 -1px 0 rgba(0,0,0,.08); }
+  /* text that sits directly on the water */
+  .caption b, .list-head h2 { text-shadow: 0 1px 12px rgba(255,255,255,.9), 0 0 2px rgba(255,255,255,.8); }
+  .caption span, .list-head small { color: #3d5566; text-shadow: 0 0 8px rgba(255,255,255,.95); }
+  .caption span { display: inline-block; margin-top: 3px; padding: 2px 10px; border-radius: 999px; background: rgba(255,255,255,.6);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); text-shadow: none; }
+  .hint { padding: 6px 14px; border-radius: 999px; color: #4a6070; background: rgba(255,255,255,.62);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 0 0 1px rgba(255,255,255,.5); }
+  .scope { background: rgba(255,255,255,.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  .scope button { color: #52687a; }
+  /* ---------- "Mark as in cart" ---------- */
+  .cartbtn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; border-radius: 999px;
+    border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: #2a5a7a; white-space: nowrap;
+    background: rgba(47,140,200,.10); box-shadow: inset 0 0 0 1px rgba(47,140,200,.22);
+    transition: background .3s, color .3s, box-shadow .3s, transform .35s var(--spring); }
+  .cartbtn:hover { background: rgba(47,140,200,.18); transform: translateY(-1px); }
+  .cartbtn:active { transform: scale(.95); }
+  .cartbtn svg { width: 14px; height: 14px; }
+  .cartbtn .tick { display: none; }
+  .card { transition: transform .4s var(--spring), box-shadow .4s, background .45s, filter .45s; }
+  .card .emoji, .card .text, .card .go { transition: opacity .45s, filter .45s; }
+  .row.incart .card { background: rgba(236,240,244,.82); }
+  .row.incart .emoji, .row.incart .text, .row.incart .go { opacity: .42; filter: grayscale(1); }
+  .row.incart .title { text-decoration: line-through; text-decoration-color: rgba(22,24,29,.45); }
+  .row.incart .cartbtn { color: #fff; background: #2f9a6a; box-shadow: 0 6px 14px -6px rgba(47,154,106,.7); }
+  .row.incart .cartbtn .tick { display: block; } .row.incart .cartbtn .bag { display: none; }
+  .row.incart .cartbtn.pop { animation: pop .45s var(--spring); }
+  @keyframes pop { 40% { transform: scale(1.12); } }
+  .clearcart { border: 0; background: none; font: inherit; font-size: 12px; color: #2a5a7a; cursor: pointer; padding: 0 0 0 8px; text-decoration: underline; text-underline-offset: 2px; }
+  /* ---------- search bar (Windows edition, no Reminders) ---------- */
+  .searchbox { display: none; width: 100%; max-width: 620px; margin-top: 22px; position: relative; animation: rise 1s .3s var(--ease) both; }
+  .searchbox input { width: 100%; height: 60px; border: 0; border-radius: 999px; padding: 0 132px 0 56px; font: inherit; font-size: 17px; color: var(--ink);
+    background: rgba(255,255,255,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); outline: none;
+    box-shadow: 0 1px 2px rgba(20,30,60,.05), 0 14px 34px -14px rgba(20,30,60,.28), 0 0 0 1px var(--line); transition: box-shadow .35s var(--ease), transform .35s var(--spring); }
+  .searchbox input:focus { box-shadow: 0 1px 2px rgba(20,30,60,.05), 0 18px 40px -14px rgba(20,30,60,.32), 0 0 0 3px rgba(47,107,255,.28); transform: translateY(-1px); }
+  .searchbox input::placeholder { color: var(--muted); }
+  .searchbox > svg { position: absolute; left: 22px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .searchbox button { position: absolute; right: 7px; top: 7px; height: 46px; padding: 0 22px; border: 0; border-radius: 999px; cursor: pointer;
+    font: inherit; font-size: 15px; font-weight: 600; color: #fff; background: var(--ink); transition: transform .3s var(--spring), opacity .3s; }
+  .searchbox button:hover { transform: scale(1.04); }
+  .searchbox button:active { transform: scale(.96); }
+  body.win .searchbox { display: block; }
+  body.win header, body.win .list-head, body.win .viewport, body.win .hint, body.win #listBtn, body.win #refresh { display: none; }
+  body.win .app { padding-top: 40px; justify-content: center; }
+  body.win .stage { flex: 0 1 auto; height: clamp(300px, 52vh, 640px); }
+  body.win .btoolbar { top: 36px; }
+
+  /* Windows: the page draws the title bar, so the ocean runs to the top edge */
+  .wincaps, .winedge { display: none; }
+  body.win .wincaps { display: flex; position: fixed; top: 0; right: 0; z-index: 60; }
+  .wincaps button { width: 46px; height: 32px; border: 0; background: transparent; color: var(--ink); cursor: default;
+    font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets', sans-serif; font-size: 10px; display: grid; place-items: center;
+    transition: background-color .12s; }
+  .wincaps button:hover { background: rgba(0,0,0,.07); }
+  .wincaps button:active { background: rgba(0,0,0,.12); }
+  .wincaps button.close:hover { background: #c42b1c; color: #fff; }
+  .wincaps button.close:active { background: #c84031; color: #fff; }
+  body.win.inactive .wincaps button:not(:hover) { color: rgba(14,26,43,.45); }
+  body.win:not(.maxed) .winedge { display: block; position: fixed; top: 0; left: 0; right: 0; height: 5px; z-index: 61; cursor: ns-resize; }
+
+  /* ---------- in-app store browsers ---------- */
+  .app { transition: opacity .55s var(--ease), filter .55s var(--ease); }
+  body.browsing .app { opacity: 0; pointer-events: none; filter: blur(6px); }
+  .browse { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+  body.browsing .browse { pointer-events: auto; }
+  .bstage { position: absolute; inset: 0; perspective: 1500px; }
+  .vpanel { position: absolute; border-radius: 18px; overflow: hidden; background: #fff; cursor: pointer;
+    box-shadow: 0 40px 80px -30px rgba(8,40,70,.55), 0 12px 30px -12px rgba(8,40,70,.3), 0 0 0 1px rgba(255,255,255,.6);
+    transition: left .75s var(--ease), top .75s var(--ease), width .75s var(--ease), height .75s var(--ease),
+      border-radius .75s var(--ease), transform .75s var(--ease), opacity .55s var(--ease), filter .75s var(--ease); }
+  .vpanel.instant { transition: none !important; }
+  .vpanel .shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; opacity: 0; transition: opacity .4s; }
+  .vpanel.has-shot .shot { opacity: 1; }
+  .vpanel .face { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 12px; text-align: center;
+    background: radial-gradient(circle at 32% 26%, #fff 0 34%, #f7f9fd 62%, #eef2f9 100%); transition: opacity .45s .2s; }
+  .vpanel .face img { max-width: min(64%, 260px); max-height: 46%; object-fit: contain; }
+  .vpanel .face .mono { font-weight: 800; font-size: 34px; color: var(--c, #333); display: none; }
+  .vpanel .face.noimg .mono { display: block; } .vpanel .face.noimg img { display: none; }
+  .vpanel .face small { color: var(--muted); font-size: 13px; opacity: 0; transition: opacity .3s; }
+  .vpanel.bubble { border-radius: 50%; }
+  .vpanel.bubble .face small { opacity: 0 !important; }
+  .vpanel:not(.bubble) .face small { opacity: 1; transition-delay: .5s; }
+  .vpanel.has-shot:not(.bubble) .face { opacity: 0; }
+  .vpanel.center { transform: none; z-index: 3; cursor: default; }
+  .vpanel.left  { transform: translateX(calc(-30% - 30px)) translateZ(-260px) rotateY(22deg); z-index: 1; opacity: .8; filter: blur(1.5px) saturate(.9); }
+  .vpanel.right { transform: translateX(calc(30% + 30px)) translateZ(-260px) rotateY(-22deg); z-index: 1; opacity: .8; filter: blur(1.5px) saturate(.9); }
+  .vpanel.left .face { justify-items: start; padding-left: 7%; }
+  .vpanel.right .face { justify-items: end; padding-right: 7%; }
+  .vpanel.left .face img, .vpanel.right .face img { max-width: 30%; }
+  .vpanel.left:hover, .vpanel.right:hover { filter: blur(.5px); opacity: .92; }
+  .vpanel.off { opacity: 0; pointer-events: none; }
+  .vpanel.bubble.fadeout { opacity: 0; }
+
+  .btoolbar { position: absolute; left: 0; right: 0; top: 34px; height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px; z-index: 6; opacity: 0; transform: translateY(-10px); transition: opacity .45s var(--ease), transform .55s var(--ease); pointer-events: none; }
+  body.browsing .btoolbar { opacity: 1; transform: none; pointer-events: auto; transition-delay: .25s; }
+  .tbgroup { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,.82);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 8px 24px -12px rgba(8,40,70,.4), 0 0 0 1px rgba(255,255,255,.7); }
+  .tb { border: 0; background: none; height: 32px; min-width: 32px; padding: 0 10px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px;
+    font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background .2s, opacity .2s; }
+  .tb:hover { background: rgba(22,24,29,.06); }
+  .tb:disabled { opacity: .3; cursor: default; background: none; }
+  .tb svg { width: 15px; height: 15px; }
+  .tb.loading svg { animation: spin .9s linear infinite; }
+  .bstore { min-width: 260px; justify-content: center; }
+  .bname { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 10px; min-width: 170px; max-width: 360px; line-height: 1.15; }
+  .bname b { font-size: 13px; }
+  .bname span { font-size: 11px; color: var(--muted); max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bstore.single .tb { display: none; }
+  .bdots { display: flex; gap: 5px; justify-content: center; margin-top: 3px; }
+  .bdots i { width: 5px; height: 5px; border-radius: 50%; background: rgba(22,24,29,.18); transition: background .3s, transform .3s; }
+  .bdots i.on { background: var(--ink); transform: scale(1.2); }
+  .bstore.single .bdots { display: none; }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+
+  /* ---------- iPhone edition: full screen, touch, safe areas ---------- */
+  .safeprobe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+    padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+  body.ios, body.ios * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+  body.ios { background: #2fa9c9; touch-action: manipulation; }
+  body.ios .app { padding: calc(var(--sat) + 6px) calc(var(--sar) + 14px) calc(var(--sab) + 8px) calc(var(--sal) + 14px); }
+  body.ios header { min-height: 36px; }
+  body.ios .stage { flex: 1 1 220px; min-height: 160px; margin-top: 0; }
+  body.ios .nav, body.ios .hint { display: none; }
+  body.ios .scope { margin: 2px 0 12px; }
+  body.ios .scope button { padding: 8px 16px; }
+  body.ios .list-head { padding: 0 4px 8px; }
+  body.ios .viewport { --row: 76px; padding: 0 2px; }
+  body.ios .card { gap: 10px; padding: 0 8px 0 10px; border-radius: 18px; }
+  body.ios .card:hover { transform: none; }
+  body.ios .emoji { width: 40px; height: 40px; border-radius: 13px; font-size: 21px; }
+  body.ios .title { font-size: 15px; }
+  body.ios .cartbtn { width: 34px; height: 34px; padding: 0; justify-content: center; }
+  body.ios .cartbtn .lbl { display: none; }
+  body.ios .cartbtn svg { width: 16px; height: 16px; }
+  body.ios .go { height: 36px; padding: 0 5px; }
+  body.ios .card:hover .go { padding: 0 5px; }
+  body.ios .card:hover .go .label { max-width: 0; margin-left: 0; }
+  body.ios .musicbtn { top: calc(var(--sat) + 6px); left: calc(var(--sal) + 14px); bottom: auto; width: 36px; height: 36px; }
+  body.ios .toast { bottom: calc(var(--sab) + 18px); }
+  body.ios .btoolbar { top: calc(var(--sat) + 4px); height: 44px; gap: 6px; padding: 0 calc(var(--sar) + 8px) 0 calc(var(--sal) + 8px); }
+  body.ios .bstore { flex: 1; min-width: 0; }
+  body.ios .bname { flex: 1; min-width: 0; max-width: none; padding: 0 2px; }
+  body.ios .bname span { max-width: 100%; }
+  body.ios .tb { min-width: 34px; height: 34px; padding: 0 8px; }
+  body.ios .vpanel { border-radius: 22px; }
+
+  /* ---------- home-screen web app: the list lives on the phone ---------- */
+  .addbox, .sheet { display: none; }
+  body.web #listBtn, body.web #refresh { display: none; }
+  body.web .addbox { display: flex; gap: 8px; width: 100%; max-width: 640px; margin: 0 0 10px; padding: 0 2px; }
+  .addbox input { flex: 1; min-width: 0; height: 42px; border: 0; border-radius: 999px; padding: 0 16px; font: inherit; font-size: 16px; color: var(--ink);
+    background: rgba(255,255,255,.9); outline: none; box-shadow: 0 0 0 1px var(--line), 0 8px 22px -14px rgba(20,30,60,.3); }
+  .addbox input:focus { box-shadow: 0 0 0 3px rgba(47,107,255,.28); }
+  .addbox button { height: 42px; padding: 0 18px; border: 0; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 600; color: #fff; background: var(--ink); }
+  body.web .sheet.open { display: grid; position: fixed; inset: 0; z-index: 80; place-items: end center; background: rgba(8,30,50,.35);
+    padding: 0 calc(var(--sar) + 10px) calc(var(--sab) + 10px) calc(var(--sal) + 10px); animation: fadein .25s both; }
+  .sheet .panel { width: 100%; max-width: 520px; background: rgba(255,255,255,.97); border-radius: 26px; padding: 18px; box-shadow: 0 30px 70px -20px rgba(0,0,0,.45);
+    animation: sheetup .4s var(--spring) both; }
+  .sheet h3 { margin: 2px 4px 12px; font-size: 17px; }
+  .sheet .stores { display: grid; gap: 10px; }
+  .sheet .stores a { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 18px; text-decoration: none; color: var(--ink);
+    font-weight: 600; background: #f3f6fb; }
+  .sheet .stores a img { width: 46px; height: 46px; object-fit: contain; border-radius: 50%; background: #fff; padding: 6px; box-shadow: 0 0 0 1px var(--line); }
+  .sheet .stores a small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .sheet textarea { width: 100%; height: 180px; border: 0; border-radius: 14px; padding: 12px; font: inherit; font-size: 16px; background: #f3f6fb; outline: none; resize: none; }
+  .sheet .row2 { display: flex; gap: 10px; margin-top: 12px; }
+  .sheet .row2 button { flex: 1; height: 46px; border: 0; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 600; background: #eef1f6; color: var(--ink); }
+  .sheet .row2 button.main { background: var(--ink); color: #fff; }
+  .sheet p { margin: 0 4px 12px; color: #52687a; font-size: 13px; }
+  .pastebtn { display: none; }
+  body.web .pastebtn { display: inline-flex; }
+  @keyframes fadein { from { opacity: 0; } }
+  @keyframes sheetup { from { transform: translateY(40px); opacity: 0; } }
+</style>
+</head>
+<body>
+<div class="ocean" aria-hidden="true">
+  <canvas id="sea"></canvas>
+  <div class="veil"></div>
+</div>
+<div class="app">
+  <header>
+    <div class="header-actions">
+      <button class="chip-btn" id="listBtn" title="Choose Reminders list">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 4h8M5 8h8M5 12h8"/><circle cx="2.2" cy="4" r=".6" fill="currentColor"/><circle cx="2.2" cy="8" r=".6" fill="currentColor"/><circle cx="2.2" cy="12" r=".6" fill="currentColor"/></svg>
+        <span id="listName">Groceries</span>
+      </button>
+      <button class="chip-btn" id="refresh" title="Reload from Reminders (⌘R)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M12.3 1.5v2.8H9.5"/></svg>
+      </button>
+      <button class="chip-btn pastebtn" id="pasteBtn" title="Replace the list with one copied from Reminders">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="12" rx="2"/><path d="M6 2.5h4v2H6z"/></svg>
+        <span>Paste list</span>
+      </button>
+      <div class="list-menu" id="listMenu"></div>
+    </div>
+  </header>
+
+  <section class="stage" id="stage">
+    <div class="ring" id="ring"></div>
+    <button class="nav l" id="prev" aria-label="Previous store"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></button>
+    <button class="nav r" id="next" aria-label="Next store"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg></button>
+    <div class="caption" id="caption"></div>
+  </section>
+
+  <div class="scope" id="scope">
+    <span class="pill" id="pill"></span>
+    <button data-mode="one" class="on" id="modeOne">Only this store</button>
+    <button data-mode="all" id="modeAll">All 3 stores</button>
+  </div>
+
+  <form class="searchbox" id="searchbox" autocomplete="off">
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 4.5 4.5"/></svg>
+    <input id="q" type="search" placeholder="Search…" aria-label="Search the stores">
+    <button type="submit">Search</button>
+  </form>
+
+  <div class="list-head">
+    <h2 id="listTitle">Groceries</h2>
+    <small id="count"></small>
+  </div>
+  <form class="addbox" id="addbox" autocomplete="off">
+    <input id="addq" type="text" placeholder="Add an item…" aria-label="Add an item" enterkeyhint="done">
+    <button type="submit">Add</button>
+  </form>
+  <div class="viewport" id="viewport"></div>
+  <div class="hint"><kbd>←</kbd> <kbd>→</kbd> switch store · <kbd>A</kbd> all stores · click an item to search · click the search term to edit it</div>
+</div>
+<div class="wincaps" id="wincaps">
+  <button data-cmd="min" title="Minimize">&#xE921;</button>
+  <button data-cmd="max" id="maxBtn" title="Maximize">&#xE922;</button>
+  <button data-cmd="close" class="close" title="Close">&#xE8BB;</button>
+</div>
+<div class="winedge" id="winedge"></div>
+<div class="browse" id="browse">
+  <div class="bstage" id="bstage"></div>
+  <div class="btoolbar">
+    <div class="tbgroup">
+      <button class="tb" id="bMin" title="Minimize (Esc)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5 8 13l4-3.5M8 13V3"/></svg>Groceries
+      </button>
+    </div>
+    <div class="tbgroup bstore" id="bStore">
+      <button class="tb" id="bPrev" title="Previous store (←)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></button>
+      <div class="bname"><b id="bName"></b><span id="bTitle"></span><div class="bdots" id="bDots"></div></div>
+      <button class="tb" id="bNext" title="Next store (→)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg></button>
+    </div>
+    <div class="tbgroup">
+      <button class="tb" id="bBack" title="Back" disabled><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8H3m4-4L3 8l4 4"/></svg></button>
+      <button class="tb" id="bFwd" title="Forward" disabled><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>
+      <button class="tb" id="bReload" title="Reload"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M12.3 1.5v2.8H9.5"/></svg></button>
+    </div>
+  </div>
+</div>
+<audio id="bgm" src="music.mp3" loop preload="auto"></audio>
+<button class="musicbtn" id="musicBtn" title="Music on/off (M)" aria-label="Background music"><span class="bars"><i></i><i></i><i></i><i></i></span></button>
+<div class="toast" id="toast"></div>
+<div class="safeprobe" id="safeprobe"></div>
+<div class="sheet" id="sheet"><div class="panel" id="sheetPanel"></div></div>
+
+<script>
+/* ================= stores ================= */
+const STORES = [
+  { id: 'lsplace', name: "L's Place", tag: 'Foodmart · Tây Hồ', color: '#c8102e', mono: 'L’s',
+    home: 'https://lsplace.com.vn/?view=en',
+    logo: 'https://theme.hstatic.net/200000438877/1001268210/14/logo_medium.png',
+    url: q => `https://lsplace.com.vn/search?q=${encodeURIComponent(q)}&type=product&view=en` },
+  { id: 'hsg', name: 'Hanoi Small Goods', tag: 'Butcher & deli', color: '#1f3f8f', mono: 'HSG',
+    home: 'https://hanoismallgoods.com/',
+    logo: 'https://hanoismallgoods.com/wp-content/uploads/2021/03/logo-2.png',
+    url: q => `https://hanoismallgoods.com/?s=${encodeURIComponent(q)}&post_type=product` },
+  { id: 'annam', name: 'Annam Gourmet', tag: 'Organic & imported grocery', color: '#2a7a3b', mono: 'AG',
+    home: 'https://shop.annam-gourmet.com/',
+    logo: 'https://shop.annam-gourmet.com/static/frontend/Sm/market_agm/en_US/images/logo.svg',
+    logoAlt: 'https://shop.annam-gourmet.com/pub/media/logomobile/agmzaloblack.png',
+    url: q => `https://shop.annam-gourmet.com/catalogsearch/result/?q=${encodeURIComponent(q)}` },
+];
+
+/* ================= search-term cleaning =================
+   Shows the exact reminder text, but strips weights / amounts for searching:
+   "2kg of chicken" -> "chicken", "1 bunch of spring onions" -> "spring onions" */
+const UNITS = 'kgs?|kilos?|kilograms?|kilogrammes?|g|gr|grs|gms?|grams?|grammes?|mg|lbs?|pounds?|oz|ounces?|ml|millilit(?:er|re)s?|cl|dl|l|ltr?s?|lit(?:er|re)s?|cups?|tbsps?|tablespoons?|tsps?|teaspoons?|pcs?|pieces?|packs?|packets?|pkts?|pkgs?|packages?|bags?|box(?:es)?|bottles?|btls?|cans?|tins?|jars?|cartons?|dozens?|doz|bunch(?:es)?|heads?|cloves?|slices?|loaf|loaves|trays?|punnets?|sticks?|units?|portions?|handfuls?|sprigs?|stalks?|fillets?|rolls?|sachets?|blocks?|tubs?|containers?|pairs?|sets?|servings?';
+const WORD_UNITS = UNITS.split('|').filter(u => u.replace(/[^a-z]/g, '').length > 2).join('|');
+const NUMWORDS = 'a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|a half|half a|a couple of|couple of|a couple|a few|few|some|several|a dozen|dozen|a pair of|plenty of|lots of|a little|a bit of';
+const SIZES = 'small|medium|med|large|big|huge|extra large|xl|jumbo|whole|mini';
+const DESCRIBERS = [
+  'lean', 'extra[- ]lean', 'grated', 'shredded', 'coarse', 'coarsely', 'fine', 'finely', 'thinly', 'thickly', 'roughly',
+  'freshly', 'fresh', 'toasted', 'roasted', 'unsalted', 'salted', 'ground', 'whole[- ]milk', 'whole', 'full[- ]fat',
+  'low[- ]fat', 'reduced[- ]fat', 'fat[- ]free', 'skim', 'skimmed', 'boneless', 'skinless', 'organic', 'ripe', 'raw',
+  'cold', 'chilled', 'warm', 'room[- ]temperature', 'sliced', 'chopped', 'diced', 'minced', 'crushed', 'cubed',
+  'halved', 'quartered', 'peeled', 'trimmed', 'pitted', 'deseeded', 'seeded', 'melted', 'softened', 'beaten',
+  'packed', 'heaping', 'level', 'good[- ]quality', 'high[- ]quality', 'quality', 'homemade', 'pure', 'lightly',
+  'very', 'small', 'medium', 'large', 'extra[- ]large', 'big', 'jumbo', 'poached', 'fried', 'black or white'
+].join('|');
+const NUM = '(?:\\d+(?:[.,/]\\d+)?|[½¼¾⅓⅔⅛])(?:\\s*(?:-|–|to)\\s*\\d+(?:[.,]\\d+)?)?';
+
+function cleanQuery(text) {
+  let s = ' ' + String(text) + ' ';
+  s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');                                // (500g), (such as Morton)
+  s = s.replace(/\s+(?:for serving|to serve|to taste|as needed|if needed|optional)\b.*$/i, ' ');
+  if (s.indexOf(',') > 0 && s.split(',')[0].trim()) s = s.split(',')[0] + ' ';  // ", at room temperature"
+  s = s.replace(/\b(?:approx\.?|approximately|about|around|roughly|~)\s*/gi, ' ');
+  s = s.replace(new RegExp(`(?:[x×]\\s*${NUM}(?![a-z])|${NUM}\\s*[x×](?![a-z]))`, 'gi'), ' '); // x2, 3 x
+  s = s.replace(new RegExp(`${NUM}\\s*(?:${UNITS})\\b\\.?(?:\\s+of\\b)?`, 'gi'), ' ');     // 2kg of, 500 ml
+  s = s.replace(/\s+(?:for|serves?)\s+\d+\s*(?:people|ppl|persons?)?\s*$/i, ' ');           // "for 4"
+  s = s.replace(new RegExp(`(?:^|\\s)${NUM}(?=\\s|$)(?:\\s+of\\b)?`, 'gi'), ' ');            // bare numbers
+  const lead = new RegExp(`^\\s*(?:(?:${NUMWORDS})\\s+|(?:${SIZES})\\s+|(?:${WORD_UNITS})\\s+(?:of\\s+)?|of\\s+)`, 'i');
+  let prev;
+  do { prev = s; s = s.replace(lead, ' '); } while (s !== prev && s.trim().split(/\s+/).length > 1);
+  // "black or white sesame seeds" -> "sesame seeds"; "sliced scallions or chopped chives" -> "sliced scallions"
+  const pick = s.match(/^\s*[\w-]+\s+or\s+[\w-]+\s+(\S.*)$/i);
+  if (pick) s = ' ' + pick[1] + ' ';
+  else {
+    const alt = s.split(/\s+or\s+/i);
+    if (alt.length > 1) s = ' ' + alt[0] + ' ';
+  }
+  // Drop describing words so stores match the ingredient itself:
+  // "lean ground turkey" -> "turkey", "grated Parmesan" -> "Parmesan", "coarse kosher salt" -> "kosher salt"
+  const adj = new RegExp(`(^|\\s)(?:${DESCRIBERS})(?=\\s|$)`, 'i');
+  while (adj.test(s) && s.replace(adj, ' ').trim()) s = s.replace(adj, ' ');
+  s = s.replace(/[\s,;:\-–—+&\/]+$/g, '').replace(/^[\s,;:\-–—+&\/.]+/g, '').replace(/\s{2,}/g, ' ').trim();
+  return s || String(text).trim();
+}
+
+/* ================= emoji guess ================= */
+const EMOJI = [
+  [/chicken|poultry|wing|drumstick|thigh/, '🍗'], [/beef|steak|mince|lamb|veal|ribeye|brisket/, '🥩'], [/bacon|pork|ham|prosciutto/, '🥓'],
+  [/sausage|chorizo|salami|hot ?dog/, '🌭'], [/salmon|sushi|tuna/, '🍣'], [/shrimp|prawn/, '🦐'], [/fish|cod|snapper|seabass|basa/, '🐟'],
+  [/crab/, '🦀'], [/egg/, '🥚'], [/milk|cream(?! cheese)/, '🥛'], [/cheese|parmesan|mozzarella|feta|cheddar|brie/, '🧀'], [/butter/, '🧈'],
+  [/yog(h)?urt/, '🍶'], [/rice/, '🍚'], [/bread|baguette|sourdough|toast|\bbuns?\b/, '🍞'], [/croissant/, '🥐'], [/pasta|spaghetti|noodle|penne/, '🍝'],
+  [/flour|oat|cereal|granola/, '🌾'], [/mushroom/, '🍄'], [/cucumber|pickle/, '🥒'], [/onion|shallot|scallion|leek/, '🧅'], [/garlic/, '🧄'],
+  [/avocado/, '🥑'], [/mint|basil|herb|parsley|coriander|cilantro|dill|thyme|rosemary|lemongrass/, '🌿'], [/lime|lemon/, '🍋'], [/ginger/, '🫚'],
+  [/tomato/, '🍅'], [/potato/, '🥔'], [/sweet potato|yam/, '🍠'], [/carrot/, '🥕'], [/corn/, '🌽'], [/chil(l)?i|jalape|pepper/, '🌶️'],
+  [/broccoli/, '🥦'], [/lettuce|spinach|kale|cabbage|salad|greens|bok choy|rocket|arugula/, '🥬'], [/eggplant|aubergine/, '🍆'],
+  [/apple/, '🍎'], [/pear/, '🍐'], [/banana/, '🍌'], [/orange|mandarin|clementine/, '🍊'], [/grape/, '🍇'], [/strawberr/, '🍓'],
+  [/blueberr|berr/, '🫐'], [/mango/, '🥭'], [/pineapple/, '🍍'], [/watermelon|melon/, '🍉'], [/peach|apricot/, '🍑'], [/cherr/, '🍒'],
+  [/kiwi/, '🥝'], [/coconut/, '🥥'], [/olive/, '🫒'], [/bean|lentil|chickpea|pea\b/, '🫘'], [/nut|almond|cashew|peanut|walnut/, '🥜'],
+  [/coffee|espresso/, '☕'], [/tea\b|matcha/, '🍵'], [/wine/, '🍷'], [/beer|lager|ale\b/, '🍺'], [/juice/, '🧃'], [/baking (soda|powder)|yeast/, '🧁'], [/water|soda|sparkling/, '💧'],
+  [/chocolate|cocoa/, '🍫'], [/cookie|biscuit/, '🍪'], [/cake/, '🍰'], [/honey/, '🍯'], [/salt/, '🧂'], [/oil/, '🫗'], [/sauce|ketchup|mayo|mustard|vinegar/, '🥫'],
+  [/tofu/, '⬜'], [/ice ?cream/, '🍨'], [/popcorn/, '🍿'], [/soap|detergent|shampoo|toilet|tissue|paper/, '🧻'],
+];
+const emojiFor = t => { const s = t.toLowerCase(); for (const [re, e] of EMOJI) if (re.test(s)) return e; return '🛒'; };
+
+/* ================= native bridge ================= */
+// Windows edition: no Reminders, just a search bar. (?platform=windows previews it in a browser.)
+const WIN = !!(window.chrome && chrome.webview) || /[?&]platform=windows\b/.test(location.search);
+if (WIN) document.body.classList.add('win');
+// iPhone edition: the native shell sets window.__platform before the page loads. (?platform=ios previews it.)
+const HAS_NATIVE = !!((window.webkit && webkit.messageHandlers && webkit.messageHandlers.bridge) || (window.chrome && chrome.webview));
+// Home-screen web app (phone browser, no native shell): the list is kept on the phone
+// and stores open in Safari's in-app sheet. (?platform=web previews it.)
+const WEB = !HAS_NATIVE && !WIN && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches
+  || /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || /[?&]platform=web\b/.test(location.search));
+if (WEB) document.body.classList.add('web');
+const IOS = !WIN && (window.__platform === 'ios' || /[?&]platform=ios\b/.test(location.search) || WEB);
+if (IOS) document.body.classList.add('ios');
+function safeArea() { // notch / Dynamic Island / home indicator insets, in CSS pixels
+  const cs = getComputedStyle(document.getElementById('safeprobe'));
+  return { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+}
+const native = (msg) => {
+  if (window.webkit && webkit.messageHandlers && webkit.messageHandlers.bridge) webkit.messageHandlers.bridge.postMessage(JSON.stringify(msg));
+  else if (window.chrome && chrome.webview) chrome.webview.postMessage(JSON.stringify(msg));
+  else if (WEB) webBridge(msg);
+  else demoBridge(msg);
+};
+window.__native = (msg) => {
+  if (msg.type === 'reminders') onReminders(msg);
+  if (msg.type === 'error') { setLoading(false); renderEmpty('⚠️', 'Couldn’t read Reminders', msg.message); }
+  if (msg.type === 'pageinfo') onPageInfo(msg);
+  if (msg.type === 'key' && msg.key === 'Escape' && browsing) minimizeBrowse();
+  if (msg.type === 'foreground' && !WIN && Date.now() - (window.__lastLoad || 0) > 15000) { window.__lastLoad = Date.now(); load(); }
+  if (msg.type === 'winstate') {
+    document.body.classList.toggle('maxed', !!msg.max);
+    document.body.classList.toggle('inactive', !msg.active);
+    $('maxBtn').innerHTML = msg.max ? '&#xE923;' : '&#xE922;';
+    $('maxBtn').title = msg.max ? 'Restore' : 'Maximize';
+  }
+};
+function demoBridge(msg) { // used only when the page is opened outside the app
+  if (msg.action === 'load') setTimeout(() => __native({ type: 'reminders', list: 'Groceries', lists: ['Groceries', 'Reminders'], items: [
+    '2kg of chicken', 'white rice', '250g of king oyster mushrooms', '1 medium cucumber', '1 bunch of spring onions', '1 avocado', 'Fresh mint', 'Milk (2L)', 'Eggs x12', '3 x 400g cans chopped tomatoes'
+  ].map((name, i) => ({ id: 'd' + i, name })) }), 500);
+}
+
+/* ================= state ================= */
+const $ = id => document.getElementById(id);
+const store = {
+  get: (k, d) => { try { const v = localStorage.getItem('gr.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: (k, v) => { try { localStorage.setItem('gr.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+let current = store.get('store', 0) % 3;
+let ringTurns = current;              // accumulates so the ring always rotates the short way
+let mode = store.get('mode', 'one');
+let listName = store.get('list', 'Groceries');
+let items = [];
+let overrides = store.get('overrides', {});
+
+/* ================= carousel ================= */
+const ring = $('ring'), caption = $('caption');
+const R = 285;
+// Size factor: the store area grows to fill spare room (e.g. full screen), and the
+// bubbles, ring and triangle grow with it while staying centered.
+let K = 1;
+function measureStage() {
+  const st = $('stage');
+  K = IOS ? Math.max(0.4, Math.min(st.clientHeight / 390, st.clientWidth / 600, 1))
+          : Math.max(1, Math.min(st.clientHeight / 300, (st.clientWidth / 2 - 50) / 342, 1.9));
+  st.style.perspective = (1100 * K) + 'px'; // keeps the 3D look identical at any size
+}
+const bubbles = STORES.map((s, i) => {
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  b.innerHTML = `<div class="float"><div class="shadow"></div><div class="orb" style="--c:${s.color}"><img alt="${s.name}"><span class="mono">${s.mono}</span></div></div>`;
+  const img = b.querySelector('img'), orb = b.querySelector('.orb');
+  img.onerror = () => { if (s.logoAlt && img.src !== s.logoAlt) img.src = s.logoAlt; else orb.classList.add('noimg'); };
+  img.src = s.logo;
+  b.addEventListener('click', () => {
+    const off = offsetOf(i);
+    if (mode === 'all') openBrowse(targets(), null);        // all three bubbles become browsers
+    else if (off === 0) openBrowse([s], null);               // resume (or open) this store
+    else rotate(off);
+  });
+  ring.appendChild(b);
+  const c = document.createElement('div');
+  c.innerHTML = `<b>${s.name}</b><span>${s.tag}</span>`;
+  caption.appendChild(c);
+  return b;
+});
+const allCap = document.createElement("div");
+allCap.className = "all-cap";
+allCap.innerHTML = "<b>All 3 stores</b><span>One search, three shops</span>";
+caption.appendChild(allCap);
+function offsetOf(i) { let d = ((i - current) % 3 + 3) % 3; return d === 2 ? -1 : d; }
+// triangle slots for "All 3 stores": [left-behind, chosen store, right-behind] -> bottom-left, top, bottom-right
+const TRIANGLE = [[-112, 34, 0], [0, -64, 0], [112, 34, 0]];
+function updateSearchHint() {
+  const q = $('q'); if (!q) return;
+  q.placeholder = mode === 'all' ? 'Search all 3 stores…' : `Search ${STORES[current].name}…`;
+}
+function layout() {
+  updateSearchHint();
+  STORES.forEach((s, i) => {
+    let theta = (i - ringTurns) * 120;      // angle of this bubble on the ring
+    const front = i === current;
+    // Same transform recipe in both modes so the change animates smoothly:
+    // one store: a 3D ring with the chosen store in front;
+    // all stores: every bubble swings to the front and settles into a triangle.
+    let x = 0, y = 0, z = front ? 40 : 0, sc = 1;
+    if (mode === "all") {
+      theta = Math.round(theta / 360) * 360;
+      const slot = TRIANGLE[offsetOf(i) + 1];
+      x = slot[0]; y = slot[1]; z = 0; sc = 0.56;
+    }
+    bubbles[i].style.transform = `rotateY(${theta}deg) translateZ(${R * K}px) rotateY(${-theta}deg) translate3d(${x * K}px, ${y * K}px, ${z * K}px) scale(${sc * K})`;
+    bubbles[i].classList.toggle('front', front);
+    bubbles[i].classList.toggle('back', !front);
+    caption.children[i].classList.toggle('out', !front);
+  });
+  $('modeOne').textContent = `Only ${STORES[current].name}`;
+  movePill();
+  renderMinis();
+}
+function rotate(dir) {
+  current = ((current + dir) % 3 + 3) % 3;
+  ringTurns += dir;
+  store.set('store', current);
+  layout();
+}
+$('prev').onclick = () => rotate(-1);
+$('next').onclick = () => rotate(1);
+let wheelLock = 0;
+$('stage').addEventListener('wheel', e => {
+  if (Math.abs(e.deltaX) < Math.abs(e.deltaY) || Math.abs(e.deltaX) < 12) return;
+  e.preventDefault();
+  const now = Date.now(); if (now - wheelLock < 650) return; wheelLock = now;
+  rotate(e.deltaX > 0 ? 1 : -1);
+}, { passive: false });
+
+/* ================= scope toggle ================= */
+function movePill() {
+  const on = mode === 'all' ? $('modeAll') : $('modeOne');
+  $('modeOne').classList.toggle('on', mode === 'one');
+  $('modeAll').classList.toggle('on', mode === 'all');
+  $('pill').style.left = on.offsetLeft + 'px';
+  $('pill').style.width = on.offsetWidth + 'px';
+  document.body.classList.toggle('all', mode === 'all');
+}
+function setMode(m) { mode = m; store.set("mode", m); layout(); }
+$('modeOne').onclick = () => setMode('one');
+$('modeAll').onclick = () => setMode('all');
+
+/* ================= list ================= */
+const vp = $('viewport');
+function termFor(it) { return overrides[it.name] || cleanQuery(it.name); }
+function targets() { return mode === 'all' ? [STORES[current], ...STORES.filter((_, i) => i !== current)] : [STORES[current]]; }
+function minisHTML() {
+  return targets().map(s => `<img src="${s.logo}" onerror="this.outerHTML='<i>${s.mono.slice(0, 2)}</i>'">`).join('');
+}
+function renderMinis() {
+  const html = minisHTML(), label = mode === 'all' ? 'Search all' : 'Search';
+  vp.querySelectorAll('.go').forEach(g => { g.querySelector('.minis').innerHTML = html; g.querySelector('.label').textContent = label; });
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+/* "In cart" marks live only in this app (localStorage), never in Reminders. */
+let inCart = store.get('incart', {});
+const cartKey = it => it.id || it.name;
+function updateCount() {
+  const n = items.filter(it => inCart[cartKey(it)]).length;
+  $('count').innerHTML = items.length
+    ? `${items.length} item${items.length === 1 ? '' : 's'}${n ? ` · ${n} in cart <button class="clearcart" id="clearCart">clear</button>` : ''}`
+    : '';
+  const c = $('clearCart');
+  if (c && WEB) { c.textContent = 'remove'; c.title = 'Remove the items in your cart from the list'; }
+  if (c) c.onclick = () => { if (WEB) return removeInCart(); inCart = {}; store.set('incart', inCart); vp.querySelectorAll('.row.incart').forEach(r => r.classList.remove('incart')); updateCount(); };
+}
+function toggleCart(row, it) {
+  const k = cartKey(it);
+  if (inCart[k]) delete inCart[k]; else inCart[k] = Date.now();
+  store.set('incart', inCart);
+  row.classList.toggle('incart', !!inCart[k]);
+  const b = row.querySelector('.cartbtn');
+  b.querySelector('.lbl').textContent = inCart[k] ? 'In cart' : 'Mark as in cart';
+  b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+  updateCount();
+}
+
+function renderList() {
+  // forget marks for items that are no longer on the list
+  const ids = new Set(items.map(cartKey));
+  Object.keys(inCart).forEach(k => { if (!ids.has(k)) delete inCart[k]; });
+  store.set('incart', inCart);
+  updateCount();
+  if (!items.length) return renderEmpty('🧺', 'Nothing on your list', WEB
+    ? 'Type an item above, or copy your Reminders list with the Shortcut and tap Paste list.'
+    : `Add items to “${listName}” in Reminders, then press refresh.`);
+  vp.innerHTML = items.map((it, i) => `
+    <div class="row enter${inCart[cartKey(it)] ? ' incart' : ''}" data-i="${i}" style="--d:${i}">
+      <div class="card">
+        <div class="emoji">${emojiFor(it.name)}</div>
+        <div class="text">
+          <div class="title" title="${esc(it.name)}">${esc(it.name)}</div>
+          <div class="term" title="Search term — click to edit">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+            <em>${esc(termFor(it))}</em>
+          </div>
+        </div>
+        <button class="cartbtn" title="Track what you’ve added (doesn’t change Reminders)">
+          <svg class="bag" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 2h2l1.6 7.6a1 1 0 0 0 1 .8h6a1 1 0 0 0 1-.8L14.5 5H4.2"/><circle cx="6.5" cy="13.3" r="1"/><circle cx="12" cy="13.3" r="1"/></svg>
+          <svg class="tick" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8.5 3.2 3L13 4.5"/></svg>
+          <span class="lbl">${inCart[cartKey(it)] ? 'In cart' : 'Mark as in cart'}</span>
+        </button>
+        <button class="go"><span class="minis"></span><span class="label"></span></button>
+      </div>
+    </div>`).join('') + '<div class="spacer"></div>';
+  vp.querySelectorAll('.row').forEach((r, i) => { r.querySelector('.card').style.animationDelay = Math.min(i, 5) * 70 + 'ms'; });
+  setTimeout(() => vp.querySelectorAll('.row.enter').forEach(r => r.classList.remove('enter')), 1200);
+  renderMinis();
+  vp.scrollTop = 0;
+  focusRows();
+}
+function renderEmpty(icon, title, sub) {
+  vp.innerHTML = `<div class="empty"><span class="big">${icon}</span><b>${esc(title)}</b>${esc(sub || '')}</div>`;
+}
+
+/* Only three rows in perfect focus; the 4th is translucent; the rest are out of view. */
+function focusRows() {
+  const rowH = vp.querySelector('.row')?.offsetHeight || 84;
+  const top = vp.scrollTop;
+  vp.querySelectorAll('.row').forEach(r => {
+    const rel = (r.offsetTop - top) / rowH;  // 0,1,2 = focused slots
+    let o = 1, blur = 0, sc = 1;
+    if (rel < 0) { o = Math.max(0, 1 + rel * 1.6); blur = Math.min(4, -rel * 4); sc = 1 + rel * 0.04; }
+    else if (rel > 2) { const t = Math.min(1, rel - 2); o = 1 - t * 0.68; blur = t * 1.6; sc = 1 - t * 0.035; }
+    r.style.opacity = o.toFixed(3);
+    r.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : 'none';
+    r.style.transform = `scale(${sc.toFixed(4)})`;
+  });
+}
+let raf = 0;
+vp.addEventListener('scroll', () => { focusRows(); cancelAnimationFrame(raf); raf = requestAnimationFrame(focusRows); });
+vp.addEventListener('scrollend', focusRows);
+
+vp.addEventListener('click', e => {
+  const row = e.target.closest('.row'); if (!row) return;
+  const it = items[+row.dataset.i];
+  if (e.target.closest('.cartbtn')) return toggleCart(row, it);
+  const em = e.target.closest('.term') && row.querySelector('.term em');
+  if (em) return editTerm(em, it);
+  if (row.querySelector('em[contenteditable="true"]')) return;
+  ripple(row.querySelector('.card'), e);
+  searchItem(it);
+});
+function ripple(card, e) {
+  const r = card.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2, s = document.createElement('span');
+  s.className = 'ripple'; s.style.width = s.style.height = d + 'px';
+  s.style.left = (e.clientX - r.left - d / 2) + 'px'; s.style.top = (e.clientY - r.top - d / 2) + 'px';
+  card.appendChild(s); setTimeout(() => s.remove(), 800);
+}
+function editTerm(em, it) {
+  if (em.isContentEditable) return;
+  em.contentEditable = 'true'; em.focus();
+  document.getSelection().selectAllChildren(em);
+  const done = (save) => {
+    em.contentEditable = 'false';
+    const v = em.textContent.trim();
+    if (save && v && v !== cleanQuery(it.name)) overrides[it.name] = v; else if (save) delete overrides[it.name];
+    store.set('overrides', overrides);
+    em.textContent = termFor(it);
+  };
+  em.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); em.blur(); } if (ev.key === 'Escape') { em.textContent = termFor(it); em.blur(); } ev.stopPropagation(); };
+  em.onblur = () => done(true);
+}
+
+function searchItem(it) {
+  const q = termFor(it);
+  openBrowse(targets(), q);
+}
+
+/* ================= home-screen web app =================
+   No Reminders access from a web page: the list is kept on the phone (localStorage).
+   "Paste list" takes a list copied from Reminders (e.g. by a Shortcut), one item per line. */
+function webList() { return store.get('weblist', []); }
+function saveWebList(l) { store.set('weblist', l); }
+function webBridge(msg) {
+  if (msg.action === 'load') setTimeout(() => __native({ type: 'reminders', list: 'Groceries', lists: [],
+    items: webList().map(name => ({ id: 'w:' + name, name })) }), 0);
+}
+function removeInCart() {
+  saveWebList(webList().filter(name => !inCart['w:' + name]));
+  inCart = {}; store.set('incart', inCart); load();
+}
+function parseList(text) {
+  return String(text || '').split(/\r?\n/)
+    .map(l => l.replace(/^\s*(?:[-*•◦▪︎☐☑✓✔]|\[[ xX]?\]|\d+[.)])\s*/, '').trim())
+    .filter(Boolean);
+}
+function usePasted(text) {
+  const list = [...new Set(parseList(text))];
+  saveWebList(list); closeSheet(); load();
+  toast(`${list.length} item${list.length === 1 ? '' : 's'} pasted`);
+}
+function openSheet(html) { $('sheetPanel').innerHTML = html; $('sheet').classList.add('open'); }
+function closeSheet() { $('sheet').classList.remove('open'); }
+function pasteSheet() {
+  openSheet(`<h3>Paste your list</h3><p>One item per line. This replaces the list on this phone.</p>
+    <textarea id="pasteText" placeholder="2kg of chicken\nwhite rice\n…"></textarea>
+    <div class="row2"><button id="pasteCancel">Cancel</button><button class="main" id="pasteOk">Use this list</button></div>`);
+  $('pasteCancel').onclick = closeSheet;
+  $('pasteOk').onclick = () => usePasted($('pasteText').value);
+  setTimeout(() => $('pasteText').focus(), 300);
+}
+function webOpen(list, q) { // one store: straight in; several: pick one at a time
+  const href = s => q ? s.url(q) : s.home;
+  if (list.length === 1) { location.href = href(list[0]); return; }
+  openSheet(`<h3>${q ? `Search “${esc(q)}” in…` : 'Open a store'}</h3><div class="stores">${list.map(s =>
+    `<a href="${esc(href(s))}"><img src="${s.logo}" alt="" onerror="this.style.visibility='hidden'"><span>${esc(s.name)}<small>${esc(s.tag)}</small></span></a>`).join('')}</div>
+    <div class="row2"><button id="sheetClose">Close</button></div>`);
+  $('sheetClose').onclick = closeSheet;
+}
+
+/* ================= reminders ================= */
+function setLoading(on) { $('refresh').classList.toggle('spin', on); }
+function load() {
+  setLoading(true);
+  if (!items.length) renderEmpty('⏳', 'Reading your list…', '');
+  native({ action: 'load', list: listName });
+  clearTimeout(window.__permT);
+  window.__permT = setTimeout(() => { if ($('refresh').classList.contains('spin') && !items.length) renderEmpty('🔐', 'Waiting for permission', 'If ' + (IOS ? 'iOS' : 'macOS') + ' asks whether Grocery Run may access your Reminders, click Allow. Your list appears right after.'); }, 3500);
+}
+let knownLists = [];
+function onReminders(msg) {
+  clearTimeout(window.__permT);
+  setLoading(false);
+  if (msg.list && msg.list !== listName) { listName = msg.list; store.set('list', listName); }
+  knownLists = msg.lists || knownLists;
+  $('listName').textContent = listName;
+  $('listTitle').textContent = listName;
+  items = msg.items || [];
+  renderList();
+}
+$('refresh').onclick = load;
+$('listBtn').onclick = e => {
+  e.stopPropagation();
+  const m = $('listMenu');
+  m.innerHTML = knownLists.map(l => `<button class="${l === listName ? 'on' : ''}">${esc(l)}</button>`).join('');
+  m.querySelectorAll('button').forEach((b, i) => b.onclick = () => { listName = knownLists[i]; store.set('list', listName); items = []; m.classList.remove('open'); load(); });
+  m.classList.toggle('open');
+};
+document.addEventListener('click', () => $('listMenu').classList.remove('open'));
+
+/* ================= in-app store browsers =================
+   Each store has one persistent native browser (kept while the app is open, so carts
+   survive switching). The page animates a stand-in panel (the store's logo card)
+   from the bubble to its spot, then the live browser fades in on top.
+   With several stores open, the panels sit in a 3D carousel like the bubbles. */
+let browsing = false, openSet = [], busy = false, liveId = null;
+const vpanels = {}, pageInfo = {};
+const byId = id => STORES.find(s => s.id === id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const bstage = $('bstage');
+
+function vpanel(s) {
+  if (vpanels[s.id]) return vpanels[s.id];
+  const el = document.createElement('div');
+  el.className = 'vpanel off instant';
+  el.style.setProperty('--c', s.color);
+  el.innerHTML = `<img class="shot" alt=""><div class="face"><img alt="${s.name}"><span class="mono">${s.mono}</span><small></small></div>`;
+  const logo = el.querySelector('.face img');
+  logo.onerror = () => { if (s.logoAlt && logo.src !== s.logoAlt) logo.src = s.logoAlt; else el.querySelector('.face').classList.add('noimg'); };
+  logo.src = s.logo;
+  el.addEventListener('click', () => {
+    if (el.classList.contains('left')) switchStore(-1);
+    else if (el.classList.contains('right')) switchStore(1);
+  });
+  bstage.appendChild(el);
+  return (vpanels[s.id] = el);
+}
+function centerRect() {
+  const W = innerWidth, H = innerHeight;
+  if (IOS) { // just under the toolbar, edge to edge, stopping above the home indicator
+    const sa = safeArea(), top = Math.round(sa.t + 56), bottom = Math.round(Math.max(8, sa.b - 12));
+    const side = 8 + Math.max(sa.l, sa.r), w = W - 2 * side - (openSet.length > 1 ? 40 : 0);
+    return { x: Math.round((W - w) / 2), y: top, w: Math.round(w), h: H - top - bottom };
+  }
+  const top = 92, bottom = 20;
+  const w = openSet.length > 1 ? Math.min(W * 0.68, W - 260) : W - 48;
+  return { x: Math.round((W - w) / 2), y: top, w: Math.round(w), h: H - top - bottom };
+}
+function setRect(el, r) { el.style.left = r.x + 'px'; el.style.top = r.y + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px'; }
+function orbRect(id) {
+  const r = bubbles[STORES.findIndex(s => s.id === id)].querySelector('.orb').getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+function posClass(id) {
+  if (openSet.length < 2) return 'center';
+  const off = offsetOf(STORES.findIndex(s => s.id === id));
+  return off === 0 ? 'center' : off < 0 ? 'left' : 'right';
+}
+function applyPositions() {
+  Object.keys(vpanels).forEach(id => {
+    const el = vpanels[id];
+    el.classList.remove('center', 'left', 'right', 'off', 'bubble', 'fadeout');
+    el.classList.add(openSet.includes(id) ? posClass(id) : 'off');
+  });
+}
+const nativePanel = o => native(Object.assign({ action: 'panel' }, o));
+
+async function hideLive() {
+  if (!liveId) return;
+  const id = liveId;
+  nativePanel({ id, fade: 'out' });       // the live page dissolves into its stand-in card
+  await wait(240);
+  nativePanel({ id, show: false });
+  liveId = null;
+}
+function showLive() {
+  liveId = STORES[current].id;
+  nativePanel({ id: liveId, rect: centerRect(), show: true });
+  updateToolbar();
+}
+
+async function openBrowse(list, q) {
+  if (WEB) return webOpen(list, q);
+  if (busy || browsing) return;
+  busy = true;
+  openSet = list.map(s => s.id);
+  const rect = centerRect();
+  // start each store loading (or resume it) behind the scenes
+  list.forEach(s => nativePanel({ id: s.id, rect, url: q ? s.url(q) : null, home: s.home }));
+  // stand-ins start exactly on top of their bubbles...
+  list.forEach(s => {
+    const el = vpanel(s);
+    if (q) { el.classList.remove('has-shot'); el.querySelector('.shot').removeAttribute('src'); }
+    el.querySelector('.face small').textContent = q ? `Searching for “${q}”…` : `Opening ${s.name}…`;
+    el.classList.add('instant');
+    el.classList.remove('off', 'center', 'left', 'right', 'fadeout');
+    el.classList.add('bubble');
+    setRect(el, orbRect(s.id));
+  });
+  void bstage.offsetWidth;
+  // ...then grow into browser windows while the home screen melts away
+  browsing = true;
+  document.body.classList.add('browsing');
+  list.forEach(s => { const el = vpanels[s.id]; el.classList.remove('instant'); setRect(el, rect); });
+  applyPositions();
+  updateToolbar();
+  await wait(780);
+  showLive();
+  busy = false;
+}
+async function switchStore(dir) {
+  if (busy || !browsing || openSet.length < 2) return;
+  busy = true;
+  await hideLive();
+  rotate(dir);                 // the home carousel turns with it
+  applyPositions();
+  updateToolbar();
+  await wait(760);
+  showLive();
+  busy = false;
+}
+async function minimizeBrowse() {
+  if (busy || !browsing) return;
+  busy = true;
+  await hideLive();
+  document.body.classList.remove('browsing');
+  openSet.forEach(id => {
+    const el = vpanels[id];
+    el.classList.remove('center', 'left', 'right');
+    el.classList.add('bubble');
+    setRect(el, orbRect(id));
+  });
+  await wait(700);
+  openSet.forEach(id => vpanels[id].classList.add('fadeout'));
+  await wait(450);
+  openSet.forEach(id => { const el = vpanels[id]; el.classList.add('instant', 'off'); el.classList.remove('bubble', 'fadeout'); });
+  browsing = false;
+  busy = false;
+}
+
+/* toolbar */
+function updateToolbar() {
+  const s = STORES[current];
+  $('bName').textContent = s.name;
+  $('bStore').classList.toggle('single', openSet.length < 2);
+  $('bDots').innerHTML = openSet.map(id => `<i class="${id === s.id ? 'on' : ''}"></i>`).join('');
+  onPageInfo(pageInfo[s.id] || { id: s.id, title: '', url: '', back: false, fwd: false, loading: true }, true);
+}
+function onPageInfo(msg, force) {
+  pageInfo[msg.id] = msg;
+  if (!force && msg.id !== liveId) return;
+  let host = '';
+  try { host = msg.url ? new URL(msg.url).hostname.replace(/^www\./, '') : ''; } catch (e) {}
+  $('bTitle').textContent = msg.title || host || (msg.loading ? 'Loading…' : '');
+  $('bBack').disabled = !msg.back;
+  $('bFwd').disabled = !msg.fwd;
+  $('bReload').classList.toggle('loading', !!msg.loading);
+}
+$('bMin').onclick = minimizeBrowse;
+$('bPrev').onclick = () => switchStore(-1);
+$('bNext').onclick = () => switchStore(1);
+$('bBack').onclick = () => liveId && nativePanel({ id: liveId, cmd: 'back' });
+$('bFwd').onclick = () => liveId && nativePanel({ id: liveId, cmd: 'forward' });
+$('bReload').onclick = () => liveId && nativePanel({ id: liveId, cmd: 'reload' });
+addEventListener('resize', () => {
+  if (!browsing) return;
+  const r = centerRect();
+  openSet.forEach(id => { const el = vpanels[id]; el.classList.add('instant'); setRect(el, r); void el.offsetWidth; el.classList.remove('instant'); });
+  if (liveId) nativePanel({ id: liveId, rect: r });
+});
+
+/* ================= background music =================
+   Loops music.mp3 (sits next to this page). Starts by itself; if the system blocks
+   autoplay, it starts on the first click or key press. The on/off choice is remembered. */
+const bgm = $('bgm');
+bgm.volume = 0.4;
+let musicOn = store.get('music', true);
+function showMusic() { $('musicBtn').classList.toggle('playing', musicOn && !bgm.paused); }
+function playMusic() {
+  if (!musicOn) return;
+  const p = bgm.play();
+  if (p && p.catch) p.catch(() => {
+    const kick = () => { removeEventListener('pointerdown', kick, true); removeEventListener('keydown', kick, true); if (musicOn) bgm.play().catch(() => {}); };
+    addEventListener('pointerdown', kick, true); addEventListener('keydown', kick, true);
+  });
+}
+function toggleMusic() {
+  musicOn = !musicOn; store.set('music', musicOn);
+  if (musicOn) playMusic(); else bgm.pause();
+  showMusic();
+}
+bgm.addEventListener('play', showMusic);
+bgm.addEventListener('pause', showMusic);
+$('musicBtn').onclick = e => { e.stopPropagation(); toggleMusic(); };
+playMusic();
+showMusic();
+
+/* ================= misc ================= */
+let toastT;
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2200); }
+document.addEventListener('keydown', e => {
+  if (e.target.isContentEditable) return;
+  if (!browsing && e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
+  if (browsing) {
+    if (e.key === 'Escape') minimizeBrowse();
+    else if (e.key === 'ArrowLeft' && openSet.length > 1) switchStore(-1);
+    else if (e.key === 'ArrowRight' && openSet.length > 1) switchStore(1);
+    return;
+  }
+  if (e.key === 'ArrowLeft') rotate(-1);
+  else if (e.key === 'ArrowRight') rotate(1);
+  else if (e.key.toLowerCase() === 'a' && !e.metaKey) setMode(mode === 'all' ? 'one' : 'all');
+  else if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey) toggleMusic();
+  else if (e.key.toLowerCase() === 'r' && e.metaKey) { e.preventDefault(); load(); }
+});
+window.addEventListener('focus', () => { if (WIN) return; if (Date.now() - (window.__lastLoad || 0) > 15000) { window.__lastLoad = Date.now(); load(); } });
+
+/* ================= aerial ocean (WebGL) =================
+   A top-down view of clear tropical water: turquoise shallows over sand, deeper blue
+   channels, rippling caustic light on the seabed and sun glints on the surface. */
+(function oceanShader() {
+  const canvas = document.getElementById('sea');
+  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false });
+  if (!gl) return; // the CSS gradient behind the canvas is the fallback
+
+  const vs = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
+  const fs = `
+precision mediump float;
+uniform vec2 res;
+uniform float t;
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec2 hash2(vec2 p){ return vec2(hash(p), hash(p + 19.19)); }
+float noise(vec2 p){
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float fbm(vec2 p){
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
+  return v;
+}
+// Caustic net: bright thin lines where neighbouring animated cells meet.
+float caustics(vec2 p, float time){
+  vec2 i = floor(p), f = fract(p);
+  float f1 = 8.0, f2 = 8.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y));
+    vec2 o = 0.5 + 0.42 * sin(time + 6.2831 * hash2(i + g));
+    float d = length(g + o - f);
+    if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+  }
+  return exp(-(f2 - f1) * 16.0);
+}
+
+void main(){
+  vec2 uv = gl_FragCoord.xy / res.y;
+  float drift = t * 0.012;
+
+  // seabed depth: sandbars and channels (slowly shifting light, static shapes)
+  vec2 q = uv * 1.9 + vec2(4.3, 2.1);
+  float d = fbm(q + 0.35 * vec2(fbm(q * 1.7 + 3.0), fbm(q * 1.7 - 2.0)));
+  d = smoothstep(0.34, 0.70, d);                     // 0 deep .. 1 shallow
+
+  vec3 abyss   = vec3(0.00, 0.30, 0.58);
+  vec3 deep    = vec3(0.00, 0.47, 0.76);
+  vec3 lagoon  = vec3(0.02, 0.70, 0.86);
+  vec3 shallow = vec3(0.30, 0.88, 0.90);
+  vec3 sand    = vec3(0.86, 0.97, 0.93);
+  vec3 col = mix(abyss, deep, smoothstep(0.0, 0.3, d));
+  col = mix(col, lagoon, smoothstep(0.25, 0.6, d));
+  col = mix(col, shallow, smoothstep(0.55, 0.88, d));
+  col = mix(col, sand, smoothstep(0.86, 1.0, d) * 0.55);
+
+  // seabed texture (ripples in the sand, visible mostly in the shallows)
+  float bed = fbm(uv * vec2(22.0, 9.0) + vec2(drift * 0.0, 0.0));
+  col *= 1.0 + (bed - 0.5) * 0.10 * d;
+
+  // caustic light, wobbled by the moving surface
+  vec2 w = uv * 13.0 + 0.9 * vec2(fbm(uv * 2.6 + t * 0.06), fbm(uv * 2.6 - t * 0.05 + 7.0));
+  float c = caustics(w, t * 0.55) * 0.6 + caustics(w * 1.6 + vec2(3.1, 1.4), t * 0.47) * 0.4;
+  col += vec3(0.75, 1.0, 1.0) * c * (0.02 + 0.30 * d * d);
+
+  // surface swell shading (long soft waves moving across)
+  float swell = sin(uv.x * 9.0 + uv.y * 4.0 - t * 0.55 + fbm(uv * 3.0 + drift) * 4.0);
+  col *= 0.965 + 0.035 * swell;
+  float chop = fbm(uv * 16.0 + vec2(t * 0.09, -t * 0.07));
+  col *= 0.975 + 0.05 * chop;
+
+  // sun glints sparkling on the surface
+  float g = noise(uv * 120.0 + vec2(t * 1.3, t * 0.4)) * noise(uv * 95.0 - vec2(t * 0.9, t * 1.1));
+  col += smoothstep(0.74, 0.92, g) * 0.32 * smoothstep(0.2, 1.0, swell);
+
+  // gentle vignette like a lens
+  vec2 v = gl_FragCoord.xy / res - 0.5;
+  col *= 1.0 - dot(v, v) * 0.18;
+
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  let prog;
+  try {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  } catch (e) { console.warn('ocean shader:', e); canvas.remove(); return; }
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const uRes = gl.getUniformLocation(prog, 'res'), uT = gl.getUniformLocation(prog, 't');
+
+  const SCALE = 0.6; // render below screen resolution: softer and lighter on the GPU
+  function resize() {
+    const w = Math.max(1, Math.round(innerWidth * SCALE)), h = Math.max(1, Math.round(innerHeight * SCALE));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+    gl.uniform2f(uRes, w, h);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const start = performance.now() - 40000; // start mid-motion
+  let last = 0;
+  function frame(now) {
+    if (!still) requestAnimationFrame(frame);
+    if (now - last < 33) return; // ~30 fps is plenty for slow water
+    last = now;
+    gl.uniform1f(uT, (now - start) / 1000);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  requestAnimationFrame(frame);
+})();
+
+measureStage();
+layout();
+addEventListener("resize", () => { const k = K; measureStage(); if (Math.abs(k - K) > 0.01) layout(); });
+requestAnimationFrame(movePill);
+window.__lastLoad = Date.now();
+if (WIN) {
+  $('bMin').lastChild.textContent = 'Search';
+  $('searchbox').addEventListener('submit', e => {
+    e.preventDefault();
+    const q = $('q').value.trim();
+    if (!q) { $('q').focus(); return; }
+    $('q').blur();
+    openBrowse(targets(), q);
+  });
+  setTimeout(() => $('q').focus(), 600);
+  // title bar: drag the top strip to move the window (double-click maximizes), the top edge to resize
+  $('wincaps').addEventListener('click', e => { const b = e.target.closest('button'); if (b) native({ action: 'win', cmd: b.dataset.cmd }); });
+  $('winedge').addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const x = e.clientX;
+    native({ action: 'win', cmd: 'resize', edge: x < 12 ? 'topleft' : x > innerWidth - 12 ? 'topright' : 'top' });
+  });
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.clientY > 32) return;
+    if (e.target.closest('button, input, a, .wincaps, .winedge, .bname')) return;
+    e.preventDefault();
+    native({ action: 'win', cmd: 'drag' });
+  });
+  native({ action: 'ready' });
+} else load();
+if (WEB) {
+  $('addbox').addEventListener('submit', e => {
+    e.preventDefault();
+    const v = $('addq').value.trim();
+    if (!v) return;
+    const list = webList();
+    if (!list.includes(v)) list.push(v);
+    saveWebList(list); $('addq').value = ''; load();
+    setTimeout(() => { vp.scrollTop = vp.scrollHeight; }, 50);
+  });
+  $('pasteBtn').onclick = async e => {
+    e.stopPropagation();
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (err) {}
+    if (parseList(text).length) usePasted(text); else pasteSheet();
+  };
+  $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+}
+if (IOS) {
+  $('bMin').lastChild.textContent = 'List';
+  // swipe sideways on the stores to turn the carousel (tapping a side bubble also works)
+  let sx = null, sy = 0;
+  $('stage').addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  $('stage').addEventListener('touchend', e => {
+    if (sx == null) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) { e.preventDefault(); rotate(dx < 0 ? 1 : -1); }
+  });
+}
+</script>
+</body>
+</html>
